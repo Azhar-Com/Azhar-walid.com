@@ -43,8 +43,9 @@
 
         .content-card {
             background: #1e293b; padding: 20px; border-radius: 15px; border-bottom: 4px solid var(--neon-blue);
-            transition: 0.3s; position: relative; margin-bottom: 15px;
+            transition: 0.3s; position: relative; margin-bottom: 15px; text-align: center;
         }
+        .content-card i { font-size: 3rem; margin-bottom: 10px; color: var(--neon-blue); }
         .content-card:hover { transform: translateY(-5px); box-shadow: var(--glow); }
         
         .table-wrapper { overflow-x: auto; background: var(--card-dark); border-radius: 15px; margin-top: 20px; border: 1px solid #1e293b; }
@@ -155,7 +156,7 @@
 
 <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-    import { getFirestore, collection, addDoc, getDocs, deleteDoc, doc } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+    import { getFirestore, collection, addDoc, getDocs, deleteDoc, doc, updateDoc, query, where, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
     const firebaseConfig = {
         apiKey: "AIzaSyCndajVyrIw4B93ogSK09at17P0aYin5y8",
@@ -173,10 +174,7 @@
     const cities = ["القاهرة", "الإسكندرية", "الجيزة", "الدقهلية", "الشرقية", "المنوفية"];
     const grades = ["1 إعدادي", "2 إعدادي", "3 إعدادي", "1 ثانوي", "2 ثانوي", "3 ثانوي"];
 
-    let users = JSON.parse(localStorage.getItem('walid_users')) || [];
-    let accessCodes = JSON.parse(localStorage.getItem('walid_codes')) || [];
-
-    // تهيئة القوائم المنسدلة
+    // جعل الدوال متاحة عالمياً (Global)
     window.onload = () => {
         const gradeSel = document.getElementById('reg-grade');
         const citySel = document.getElementById('reg-city');
@@ -184,133 +182,76 @@
         if(citySel) cities.forEach(c => citySel.innerHTML += `<option value="${c}">${c}</option>`);
     };
 
-    // إدارة واجهة الدخول
     window.showLoginSection = () => {
         document.getElementById('signup-area').classList.add('hidden');
         document.getElementById('login-area').classList.remove('hidden');
     };
+
     window.showSignupSection = () => {
         document.getElementById('signup-area').classList.remove('hidden');
         document.getElementById('login-area').classList.add('hidden');
     };
 
-    // دالة حساب تاريخ الانتهاء
-    function getExpiryDate(days) {
-        let d = new Date();
-        d.setDate(d.getDate() + parseInt(days));
-        return d.toLocaleDateString('ar-EG');
-    }
+    window.handleRegister = async () => {
+        const name = document.getElementById('reg-name').value;
+        const email = document.getElementById('reg-email').value;
+        const pass = document.getElementById('reg-pass').value;
+        const codeInput = document.getElementById('reg-access-code').value.trim();
 
-    // نسخ الكود
-    window.copyToClipboard = (text) => {
-        navigator.clipboard.writeText(text);
-        alert("تم نسخ الكود: " + text);
-    };
+        if(!name || !email || !pass || !codeInput) return alert("يرجى إكمال كافة البيانات");
 
-    // مشاركة الكود
-    window.shareCode = (platform, code, days) => {
-        const text = `كود تفعيل منصة وليد الغريب: ${code} (صلاحية ${days} يوم)`;
-        if(platform === 'wa') window.open(`https://wa.me/?text=${encodeURIComponent(text)}`);
-    };
+        try {
+            const q = query(collection(db, "codes"), where("code", "==", codeInput), where("isUsed", "==", false));
+            const querySnapshot = await getDocs(q);
 
-    // إضافة محتوى من الإدارة
-    window.adminAddContent = async () => {
-        const type = document.getElementById('adm-type').value;
-        const title = document.getElementById('adm-title').value;
-        const link = document.getElementById('adm-link').value;
-        if(!title || !link) return alert("يرجى ملء البيانات");
-        
-        await addDoc(collection(db, "contents"), { type, title, link, createdAt: Date.now() });
-        alert("تم النشر!");
-        window.switchTab(type);
-    };
-
-    // عرض المكتبة (فيديو/ملفات)
-    window.renderLibrary = async (type) => {
-        const grid = document.getElementById('grid-display');
-        grid.innerHTML = 'جاري التحميل...';
-        const querySnapshot = await getDocs(collection(db, "contents"));
-        grid.innerHTML = '';
-        querySnapshot.forEach((docSnap) => {
-            const data = docSnap.data();
-            if(data.type === type) {
-                grid.innerHTML += `
-                    <div class="content-card">
-                        <i class="fas ${data.type==='video'?'fa-play-circle':'fa-file-pdf'}"></i>
-                        <h4>${data.title}</h4>
-                        <a href="${data.link}" target="_blank" class="btn-action" style="text-decoration:none; display:block; text-align:center;">فتح</a>
-                        ${sessionStorage.getItem('role')==='admin' ? `<span class="delete-btn" onclick="deleteRemoteContent('${docSnap.id}', '${type}')">حذف نهائي</span>` : ''}
-                    </div>`;
+            if(querySnapshot.empty) {
+                alert("كود الاشتراك غير صحيح أو مستخدم مسبقاً!");
+                return;
             }
-        });
-    };
 
-    window.deleteRemoteContent = async (id, type) => {
-        if(confirm("حذف؟")) {
-            await deleteDoc(doc(db, "contents", id));
-            window.renderLibrary(type);
+            const codeDoc = querySnapshot.docs[0];
+            const codeData = codeDoc.data();
+            
+            let expiryDate = new Date();
+            expiryDate.setDate(expiryDate.getDate() + parseInt(codeData.days));
+
+            const newUser = {
+                name, email, pass, 
+                grade: document.getElementById('reg-grade').value,
+                city: document.getElementById('reg-city').value,
+                phone: document.getElementById('reg-phone').value,
+                expiry: expiryDate.toLocaleDateString('ar-EG'),
+                role: 'user'
+            };
+
+            await addDoc(collection(db, "users"), newUser);
+            await updateDoc(doc(db, "codes", codeDoc.id), { isUsed: true });
+
+            alert("تم إنشاء الحساب بنجاح! يمكنك الآن تسجيل الدخول.");
+            window.showLoginSection();
+        } catch (e) {
+            console.error(e);
+            alert("حدث خطأ أثناء التسجيل");
         }
     };
 
-    // إدارة الأكواد
-    window.generateNewCode = () => {
-        const duration = document.getElementById('code-duration').value;
-        const randomCode = "WG-" + Math.random().toString(36).substr(2, 8).toUpperCase();
-        accessCodes.push({ code: randomCode, days: duration, isUsed: false, createdAt: new Date().toLocaleDateString('ar-EG') });
-        localStorage.setItem('walid_codes', JSON.stringify(accessCodes));
-        window.renderCodesTable();
-    };
-
-    window.renderCodesTable = () => {
-        const body = document.getElementById('codes-list-body');
-        body.innerHTML = accessCodes.map((c, i) => `
-            <tr>
-                <td><span class="code-display">${c.code}</span></td>
-                <td>${c.days} يوم</td>
-                <td style="color:${c.isUsed?'red':'green'}">${c.isUsed?'مستخدم':'صالح'}</td>
-                <td>
-                    <div class="action-icons">
-                        <i class="fas fa-copy" onclick="copyToClipboard('${c.code}')"></i>
-                        <i class="fab fa-whatsapp" onclick="shareCode('wa','${c.code}','${c.days}')"></i>
-                    </div>
-                </td>
-            </tr>`).reverse().join('');
-    };
-
-    // تسجيل طالب جديد
-    window.handleRegister = () => {
-        const codeInput = document.getElementById('reg-access-code').value.trim();
-        const codeIndex = accessCodes.findIndex(c => c.code === codeInput && !c.isUsed);
-        
-        if(codeIndex === -1) return alert("كود غير صحيح!");
-        
-        const user = {
-            name: document.getElementById('reg-name').value,
-            email: document.getElementById('reg-email').value,
-            pass: document.getElementById('reg-pass').value,
-            grade: document.getElementById('reg-grade').value,
-            expiry: getExpiryDate(accessCodes[codeIndex].days)
-        };
-
-        accessCodes[codeIndex].isUsed = true;
-        users.push(user);
-        localStorage.setItem('walid_users', JSON.stringify(users));
-        localStorage.setItem('walid_codes', JSON.stringify(accessCodes));
-        alert("تم التسجيل بنجاح!");
-        window.showLoginSection();
-    };
-
-    // تسجيل الدخول
-    window.handleLogin = () => {
+    window.handleLogin = async () => {
         const email = document.getElementById('log-email').value;
         const pass = document.getElementById('log-pass').value;
 
         if(email === FIXED_ADMIN.email && pass === FIXED_ADMIN.pass) {
             window.loadPlatform('admin', 'مستر وليد');
+            return;
+        }
+
+        const q = query(collection(db, "users"), where("email", "==", email), where("pass", "==", pass));
+        const querySnapshot = await getDocs(q);
+
+        if(!querySnapshot.empty) {
+            const userData = querySnapshot.docs[0].data();
+            window.loadPlatform('user', userData.name);
         } else {
-            const user = users.find(u => u.email === email && u.pass === pass);
-            if(user) window.loadPlatform('user', user.name);
-            else alert("خطأ في البيانات");
+            alert("البريد أو كلمة المرور غير صحيحة");
         }
     };
 
@@ -357,12 +298,94 @@
         }
     };
 
-    window.renderUsersTable = () => {
+    window.generateNewCode = async () => {
+        const duration = document.getElementById('code-duration').value;
+        const randomCode = "WG-" + Math.random().toString(36).substr(2, 8).toUpperCase();
+        await addDoc(collection(db, "codes"), { 
+            code: randomCode, 
+            days: duration, 
+            isUsed: false, 
+            createdAt: serverTimestamp() 
+        });
+        alert("تم إنشاء الكود: " + randomCode);
+        window.renderCodesTable();
+    };
+
+    window.renderCodesTable = async () => {
+        const body = document.getElementById('codes-list-body');
+        body.innerHTML = 'جاري التحميل...';
+        const querySnapshot = await getDocs(collection(db, "codes"));
+        body.innerHTML = '';
+        querySnapshot.forEach(docSnap => {
+            const c = docSnap.data();
+            body.innerHTML += `
+                <tr>
+                    <td><span class="code-display">${c.code}</span></td>
+                    <td>${c.days} يوم</td>
+                    <td style="color:${c.isUsed?'red':'green'}">${c.isUsed?'مستخدم':'صالح'}</td>
+                    <td>
+                        <div class="action-icons">
+                            <i class="fas fa-copy" onclick="copyToClipboard('${c.code}')"></i>
+                        </div>
+                    </td>
+                </tr>`;
+        });
+    };
+
+    window.adminAddContent = async () => {
+        const type = document.getElementById('adm-type').value;
+        const title = document.getElementById('adm-title').value;
+        const link = document.getElementById('adm-link').value;
+        if(!title || !link) return alert("يرجى ملء البيانات");
+        await addDoc(collection(db, "contents"), { type, title, link, createdAt: Date.now() });
+        alert("تم النشر بنجاح!");
+        window.switchTab(type);
+    };
+
+    window.renderLibrary = async (type) => {
+        const grid = document.getElementById('grid-display');
+        grid.innerHTML = 'جاري التحميل...';
+        const querySnapshot = await getDocs(collection(db, "contents"));
+        grid.innerHTML = '';
+        querySnapshot.forEach((docSnap) => {
+            const data = docSnap.data();
+            if(data.type === type) {
+                grid.innerHTML += `
+                    <div class="content-card">
+                        <i class="fas ${data.type==='video'?'fa-play-circle':'fa-file-pdf'}"></i>
+                        <h4>${data.title}</h4>
+                        <a href="${data.link}" target="_blank" class="btn-action" style="text-decoration:none; display:block;">فتح</a>
+                        ${sessionStorage.getItem('role')==='admin' ? `<span class="delete-btn" onclick="deleteRemoteContent('${docSnap.id}', '${type}')">حذف</span>` : ''}
+                    </div>`;
+            }
+        });
+    };
+
+    window.deleteRemoteContent = async (id, type) => {
+        if(confirm("هل أنت متأكد من الحذف؟")) {
+            await deleteDoc(doc(db, "contents", id));
+            window.renderLibrary(type);
+        }
+    };
+
+    window.renderUsersTable = async () => {
         const body = document.getElementById('users-list-body');
-        body.innerHTML = users.map(u => `<tr><td>${u.name}</td><td>${u.grade}</td><td>${u.email}</td><td>${u.expiry}</td></tr>`).join('');
+        body.innerHTML = 'جاري التحميل...';
+        const querySnapshot = await getDocs(collection(db, "users"));
+        body.innerHTML = '';
+        querySnapshot.forEach(docSnap => {
+            const u = docSnap.data();
+            body.innerHTML += `<tr><td>${u.name}</td><td>${u.grade}</td><td>${u.email}</td><td>${u.expiry}</td></tr>`;
+        });
+    };
+
+    window.copyToClipboard = (text) => {
+        navigator.clipboard.writeText(text);
+        alert("تم النسخ!");
     };
 
     window.logout = () => { sessionStorage.clear(); location.reload(); };
+
 </script>
 </body>
 </html>
